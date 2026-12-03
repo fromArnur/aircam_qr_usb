@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirCam QR — Камера телефона на ПК без USB</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #090d16;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .stage-bg {
+      background:
+        radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.08), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(56, 189, 248, 0.08), transparent 45%),
+        #05080f;
+    }
+    .grid-overlay {
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px);
+      background-size: 33.333% 33.333%;
+    }
+    #qrContainer img, #qrContainer canvas {
+      margin: 0 auto;
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border-radius: 0.5rem;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pulse-dot {
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+    input[type="range"] {
+      accent-color: #10b981;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation -->
+  <header class="sticky top-0 z-30 glass-panel border-b border-slate-800/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-emerald-500/20 shrink-0">
+          <i data-lucide="smartphone" class="w-5 h-5 text-slate-950"></i>
+        </div>
+        <div class="truncate">
+          <div class="font-bold text-base sm:text-lg tracking-tight leading-tight flex items-center gap-2">
+            <span>AirCam QR</span>
+            <span class="hidden sm:inline-flex text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">WebRTC P2P</span>
+          </div>
+          <p class="text-[11px] text-slate-400 truncate hidden sm:block">Камера телефона на ПК без USB и общего Wi‑Fi</p>
+        </div>
+      </div>
+
+      <!-- Mode Switcher -->
+      <div class="flex items-center bg-slate-900/90 p-1 rounded-xl border border-slate-800 shrink-0" role="tablist" aria-label="Режим работы">
+        <button id="tabPc" type="button" role="tab" aria-selected="true"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all bg-emerald-500 text-slate-950 shadow-sm">
+          <i data-lucide="monitor" class="w-4 h-4"></i>
+          <span>ПК (Приёмник)</span>
+        </button>
+        <button id="tabPhone" type="button" role="tab" aria-selected="false"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all text-slate-300 hover:text-white">
+          <i data-lucide="camera" class="w-4 h-4"></i>
+          <span>Телефон (Камера)</span>
+        </button>
+      </div>
+
+      <!-- Guide Button -->
+      <button id="openGuideBtn" type="button"
+        class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 border border-slate-700/80 transition-colors shrink-0">
+        <i data-lucide="help-circle" class="w-4 h-4 text-cyan-400"></i>
+        <span>OBS / Zoom</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
+
+    <!-- ==================== PC RECEIVER VIEW ==================== -->
+    <section id="pcView" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- Left: Video Stage & Controls -->
+      <div class="lg:col-span-8 flex flex-col gap-4">
+        <!-- Video Viewport -->
+        <div id="videoStageWrapper" class="relative rounded-2xl overflow-hidden stage-bg border border-slate-800 shadow-2xl aspect-video flex items-center justify-center group">
+          <video id="remoteVideo" autoplay playsinline class="w-full h-full object-contain hidden transition-transform duration-200"></video>
+          <canvas id="demoCanvas" width="1280" height="720" class="w-full h-full object-contain hidden transition-transform duration-200"></canvas>
+
+          <!-- Rule of Thirds Grid Overlay -->
+          <div id="gridOverlay" class="absolute inset-0 pointer-events-none grid-overlay hidden"></div>
+
+          <!-- Waiting Placeholder -->
+          <div id="waitingOverlay" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
+            <div class="w-16 h-16 rounded-2xl bg-slate-900/90 border border-slate-700/70 flex items-center justify-center mb-4 shadow-xl">
+              <i data-lucide="qr-code" class="w-8 h-8 text-emerald-400"></i>
+            </div>
+            <h1 class="text-lg sm:text-xl font-semibold text-white mb-1.5">Отсканируйте QR‑код телефоном</h1>
+            <p class="text-xs sm:text-sm text-slate-400 max-w-md mb-5">
+              Телефон может быть на мобильном интернете (4G/5G), а ПК — на другом Wi‑Fi или кабеле. Видео передаётся напрямую по шифрованному WebRTC‑каналу.
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-2.5">
+              <button id="startDemoBtn" type="button"
+                class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition-colors">
+                <i data-lucide="play-circle" class="w-4 h-4 text-emerald-400"></i>
+                <span>Запустить демо-поток</span>
+              </button>
+              <button id="testLocalCamBtn" type="button"
+                class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium bg-slate-800/70 hover:bg-slate-700 text-slate-300 border border-slate-700/70 transition-colors">
+                <i data-lucide="webcam" class="w-4 h-4 text-cyan-400"></i>
+                <span>Тест веб-камерой ПК</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Top-Left Status Pill -->
+          <div class="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+            <div id="pcStatusPill" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-950/80 border border-slate-700/80 backdrop-blur-md">
+              <span id="pcStatusDot" class="w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>
+              <span id="pcStatusText">Подключение к серверу...</span>
+            </div>
+            <div id="recordingBadge" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-600/90 text-white shadow-lg">
+              <span class="w-2 h-2 rounded-full bg-white pulse-dot"></span>
+              <span id="recordingTimer">REC 00:00</span>
+            </div>
+          </div>
+
+          <!-- Top-Right Stream Metrics -->
+          <div id="streamStatsBadge" class="hidden absolute top-3 right-3 z-10 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-mono bg-slate-950/80 text-slate-200 border border-slate-700/80 backdrop-blur-md">
+            <span id="statRes">1280×720</span>
+            <span class="text-slate-600">•</span>
+            <span id="statFps">30 FPS</span>
+          </div>
+        </div>
+
+        <!-- Video Control Bar -->
+        <div class="glass-panel rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnMirror" type="button" title="Отразить по горизонтали"
+                class="ctrl-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="flip-horizontal-2" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Зеркало</span>
+              </button>
+              <button id="btnRotate" type="button" title="Повернуть на 90°"
+                class="ctrl-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="rotate-cw" class="w-4 h-4"></i>
+                <span id="rotateLabel" class="hidden sm:inline">0°</span>
+              </button>
+              <button id="btnGrid" type="button" title="Сетка композиции"
+                class="ctrl-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="grid-3x3" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Сетка</span>
+              </button>
+              <button id="btnMutePc" type="button" title="Звук на ПК"
+                class="ctrl-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i id="mutePcIcon" data-lucide="volume-x" class="w-4 h-4"></i>
+                <span id="mutePcLabel" class="hidden sm:inline">Без звука</span>
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnSnapshot" type="button" title="Сделать снимок PNG"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="aperture" class="w-4 h-4 text-cyan-400"></i>
+                <span>Снимок</span>
+              </button>
+              <button id="btnRecord" type="button" title="Записать видео WebM"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="circle" class="w-4 h-4 text-rose-400"></i>
+                <span id="recordBtnLabel">Запись</span>
+              </button>
+              <button id="btnPip" type="button" title="Картинка в картинке"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="picture-in-picture-2" class="w-4 h-4"></i>
+              </button>
+              <button id="btnFullscreen" type="button" title="На весь экран"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/70 transition-colors">
+                <i data-lucide="maximize" class="w-4 h-4"></i>
+              </button>
+              <button id="btnDisconnectPc" type="button" title="Остановить поток"
+                class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors">
+                <i data-lucide="phone-off" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Отключить</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Digital Zoom & Remote Phone Controls -->
+          <div class="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 flex-1 max-w-xs">
+              <i data-lucide="zoom-in" class="w-4 h-4 text-slate-400 shrink-0"></i>
+              <input id="zoomSlider" type="range" min="1" max="3" step="0.1" value="1" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer" aria-label="Цифровой зум" />
+              <span id="zoomValue" class="text-xs font-mono text-slate-300 w-10 text-right">1.0×</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mr-1">Удалённо на телефоне:</span>
+              <button id="remoteSwitchCamBtn" type="button" disabled
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/70 text-slate-300 border border-slate-700/70 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>Сменить камеру</span>
+              </button>
+              <button id="remoteTorchBtn" type="button" disabled
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/70 text-slate-300 border border-slate-700/70 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <i data-lucide="flashlight" class="w-3.5 h-3.5"></i>
+                <span>Фонарик</span>
+              </button>
+              <select id="remoteQualitySelect" disabled aria-label="Качество на телефоне"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 text-slate-200 border border-slate-700/70 disabled:opacity-40 disabled:cursor-not-allowed">
+                <option value="720p">720p HD</option>
+                <option value="1080p">1080p Full HD</option>
+                <option value="480p">480p Эконом</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: QR Code & Pairing Panel -->
+      <aside class="lg:col-span-4 flex flex-col gap-4">
+        <div class="glass-panel rounded-2xl p-5 flex flex-col items-center text-center">
+          <div class="w-full flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+              <i data-lucide="scan-line" class="w-4 h-4 text-emerald-400"></i>
+              <span>Подключение по QR</span>
+            </h2>
+            <button id="regenerateCodeBtn" type="button" title="Сгенерировать новый код"
+              class="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-emerald-400 transition-colors">
+              <i data-lucide="refresh-ccw" class="w-3.5 h-3.5"></i>
+              <span>Новый код</span>
+            </button>
+          </div>
+
+          <!-- QR Box -->
+          <div class="bg-white p-3.5 rounded-2xl shadow-inner mb-4 w-52 h-52 flex items-center justify-center">
+            <div id="qrContainer" class="w-full h-full flex items-center justify-center"></div>
+          </div>
+
+          <!-- 6-digit Room Code -->
+          <div class="w-full bg-slate-900/90 border border-slate-800 rounded-xl p-3 mb-3">
+            <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-1">Код комнаты (для ручного ввода)</div>
+            <div class="flex items-center justify-center gap-2">
+              <span id="roomCodeDisplay" class="text-2xl font-mono font-bold tracking-[0.22em] text-emerald-400">------</span>
+              <button id="copyCodeBtn" type="button" title="Скопировать код"
+                class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors">
+                <i data-lucide="copy" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Copy Direct Link -->
+          <button id="copyLinkBtn" type="button"
+            class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-colors mb-3">
+            <i data-lucide="link" class="w-4 h-4"></i>
+            <span>Скопировать ссылку для телефона</span>
+          </button>
+
+          <!-- Context-aware HTTPS Hosting Tip (shown if opened locally/in preview) -->
+          <div id="localUrlNotice" class="hidden w-full text-left bg-amber-500/10 border border-amber-500/25 rounded-xl p-3 text-xs text-amber-200/90 mb-3">
+            <div class="font-semibold text-amber-300 mb-1 flex items-center gap-1.5">
+              <i data-lucide="globe" class="w-3.5 h-3.5 shrink-0"></i>
+              <span>Чтобы QR открывался с телефона</span>
+            </div>
+            <p class="text-[11px] leading-relaxed text-amber-100/80">
+              Мобильным браузерам нужен HTTPS для доступа к камере. Опубликуйте этот HTML‑файл на GitHub Pages, Netlify Drop или Vercel, либо укажите свою HTTPS‑ссылку ниже.
+            </p>
+          </div>
+
+          <!-- Custom Public Base URL Accordion -->
+          <details class="w-full text-left group">
+            <summary class="text-xs text-slate-400 hover:text-slate-200 cursor-pointer select-none flex items-center justify-between py-1">
+              <span>Настроить публичный URL для QR</span>
+              <i data-lucide="chevron-down" class="w-3.5 h-3.5 transition-transform group-open:rotate-180"></i>
+            </summary>
+            <div class="mt-2 flex flex-col gap-2">
+              <input id="customBaseUrlInput" type="url" placeholder="https://your-site.netlify.app/"
+                class="w-full px-3 py-2 rounded-lg text-xs bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+              <button id="saveBaseUrlBtn" type="button"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors">
+                Обновить QR-код
+              </button>
+            </div>
+          </details>
+        </div>
+
+        <!-- How it works mini-card -->
+        <div class="glass-panel rounded-2xl p-4 text-xs text-slate-300 space-y-2.5">
+          <div class="font-semibold text-white flex items-center gap-2">
+            <i data-lucide="shield-check" class="w-4 h-4 text-cyan-400"></i>
+            <span>Почему работает без общего Wi‑Fi</span>
+          </div>
+          <ol class="space-y-1.5 text-slate-400 list-decimal list-inside leading-relaxed">
+            <li>ПК регистрирует временную комнату в облаке WebRTC (PeerJS).</li>
+            <li>Телефон сканирует QR и находит ПК через STUN‑серверы даже через 4G/5G.</li>
+            <li>Видеопоток идёт напрямую между устройствами с шифрованием DTLS/SRTP.</li>
+          </ol>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ==================== PHONE CAMERA VIEW ==================== -->
+    <section id="phoneView" class="hidden max-w-xl mx-auto flex flex-col gap-4">
+      <div class="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h1 class="text-base sm:text-lg font-semibold text-white">Режим камеры телефона</h1>
+            <p class="text-xs text-slate-400">Введите 6‑значный код с экрана ПК или отсканируйте QR</p>
+          </div>
+          <div id="phoneStatusPill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-900 border border-slate-700 text-slate-300 shrink-0">
+            <span id="phoneStatusDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+            <span id="phoneStatusText">Не подключено</span>
+          </div>
+        </div>
+
+        <!-- Local Camera Preview -->
+        <div class="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-[4/3] sm:aspect-video flex items-center justify-center">
+          <video id="localVideo" autoplay playsinline muted class="w-full h-full object-cover hidden"></video>
+          <div id="phoneCamPlaceholder" class="flex flex-col items-center justify-center p-6 text-center text-slate-400">
+            <i data-lucide="video" class="w-10 h-10 text-slate-600 mb-2"></i>
+            <p class="text-xs">Нажмите «Подключить камеру», чтобы начать трансляцию на ПК</p>
+          </div>
+
+          <!-- Dim Screen Overlay (Battery Saver) -->
+          <div id="dimOverlay" class="hidden absolute inset-0 bg-black/95 z-20 flex flex-col items-center justify-center text-center p-6 cursor-pointer">
+            <i data-lucide="moon" class="w-8 h-8 text-emerald-400 mb-2"></i>
+            <p class="text-sm font-medium text-slate-200">Трансляция активна</p>
+            <p class="text-xs text-slate-500 mt-1">Нажмите на экран, чтобы вернуть яркость</p>
+          </div>
+        </div>
+
+        <!-- Room Code Input & QR Scan -->
+        <div class="flex gap-2">
+          <input id="phoneRoomInput" type="text" inputmode="numeric" maxlength="6" placeholder="Код ПК (6 цифр)"
+            class="flex-1 px-4 py-3 rounded-xl text-center text-lg font-mono font-bold tracking-[0.25em] bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+          <button id="scanQrBtn" type="button" title="Сканировать QR камерой"
+            class="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors flex items-center gap-2 shrink-0">
+            <i data-lucide="scan-line" class="w-5 h-5 text-emerald-400"></i>
+            <span class="hidden sm:inline text-xs font-medium">QR</span>
+          </button>
+        </div>
+
+        <!-- Camera Settings Row -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button id="phoneFlipCamBtn" type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-xs text-slate-200 transition-colors">
+            <i data-lucide="refresh-cw" class="w-4 h-4 text-cyan-400"></i>
+            <span id="phoneFacingLabel">Тыловая</span>
+          </button>
+          <button id="phoneMicBtn" type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-xs text-slate-200 transition-colors">
+            <i id="phoneMicIcon" data-lucide="mic-off" class="w-4 h-4 text-slate-400"></i>
+            <span id="phoneMicLabel">Микр. выкл</span>
+          </button>
+          <button id="phoneTorchBtn" type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-xs text-slate-200 transition-colors">
+            <i data-lucide="flashlight" class="w-4 h-4 text-amber-400"></i>
+            <span id="phoneTorchLabel">Фонарик</span>
+          </button>
+          <select id="phoneQualitySelect" aria-label="Качество видео"
+            class="py-2.5 px-2 rounded-xl bg-slate-800/80 border border-slate-700/70 text-xs text-slate-200 text-center focus:outline-none focus:border-emerald-500">
+            <option value="720p">720p HD</option>
+            <option value="1080p">1080p FHD</option>
+            <option value="480p">480p</option>
+          </select>
+        </div>
+
+        <!-- Primary Connect / Stop Buttons -->
+        <div class="flex gap-2.5">
+          <button id="phoneConnectBtn" type="button"
+            class="flex-1 inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 transition-all">
+            <i data-lucide="cast" class="w-5 h-5"></i>
+            <span>Подключить камеру к ПК</span>
+          </button>
+          <button id="phoneStopBtn" type="button"
+            class="hidden flex-1 inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition-all">
+            <i data-lucide="square" class="w-4 h-4"></i>
+            <span>Остановить трансляцию</span>
+          </button>
+          <button id="phoneDimBtn" type="button" title="Затемнить экран для экономии батареи"
+            class="hidden px-4 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors">
+            <i data-lucide="moon" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- OBS / Zoom Guide Modal -->
+  <div id="guideModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-700/80">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-semibold text-white flex items-center gap-2">
+          <i data-lucide="video" class="w-5 h-5 text-emerald-400"></i>
+          <span>Как использовать в Zoom, Discord, OBS</span>
+        </h3>
+        <button id="closeGuideBtn" type="button" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <ol class="space-y-3 text-xs sm:text-sm text-slate-300 list-decimal list-inside leading-relaxed">
+        <li>Подключите телефон к этому окну по QR‑коду и нажмите кнопку <strong>«На весь экран»</strong> (или оставьте окно открытым).</li>
+        <li>В <strong>OBS Studio</strong> добавьте источник <em>«Захват окна» (Window Capture)</em> и выберите вкладку браузера с AirCam QR.</li>
+        <li>Обрежьте края (удерживая <kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px]">Alt</kbd> в OBS) так, чтобы осталось только видео.</li>
+        <li>Нажмите <strong>«Запустить виртуальную камеру»</strong> в OBS — теперь камера вашего телефона появится как веб‑камера в Zoom, Telegram, Discord и Google Meet.</li>
+      </ol>
+      <div class="mt-5 flex justify-end">
+        <button id="closeGuideFooterBtn" type="button"
+          class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors">
+          Понятно
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ---------- Constants & State ----------
+      const PEER_PREFIX = 'aircam-qr-v1-';
+      const ICE_SERVERS = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun3.l.google.com:19302' },
+        { urls: 'stun:stun4.l.google.com:19302' }
+      ];
+
+      const QUALITY_PRESETS = {
+        '480p': { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+        '720p': { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+        '1080p': { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
+      };
+
+      const state = {
+        mode: 'pc', // 'pc' | 'phone'
+        roomCode: '',
+        customBaseUrl: '',
+        pcPeer: null,
+        pcCall: null,
+        pcDataConn: null,
+        pcStream: null,
+        isDemoActive: false,
+        demoRafId: null,
+        statsIntervalId: null,
+        // PC video transform
+        mirrored: false,
+        rotation: 0,
+        zoom: 1,
+        gridVisible: false,
+        pcMuted: true,
+        // Recording
+        mediaRecorder: null,
+        recordedChunks: [],
+        recordingStartTime: 0,
+        recordingTimerId: null,
+        // Phone state
+        phonePeer: null,
+        phoneCall: null,
+        phoneDataConn: null,
+        localStream: null,
+        facingMode: 'environment',
+        micEnabled: false,
+        torchEnabled: false,
+        quality: '720p',
+        qrScanIntervalId: null
+      };
+
+      // ---------- DOM Elements ----------
+      const el = {
+        tabPc: document.getElementById('tabPc'),
+        tabPhone: document.getElementById('tabPhone'),
+        pcView: document.getElementById('pcView'),
+        phoneView: document.getElementById('phoneView'),
+        // PC Stage
+        videoStageWrapper: document.getElementById('videoStageWrapper'),
+        remoteVideo: document.getElementById('remoteVideo'),
+        demoCanvas: document.getElementById('demoCanvas'),
+        gridOverlay: document.getElementById('gridOverlay'),
+        waitingOverlay: document.getElementById('waitingOverlay'),
+        pcStatusDot: document.getElementById('pcStatusDot'),
+        pcStatusText: document.getElementById('pcStatusText'),
+        streamStatsBadge: document.getElementById('streamStatsBadge'),
+        statRes: document.getElementById('statRes'),
+        statFps: document.getElementById('statFps'),
+        recordingBadge: document.getElementById('recordingBadge'),
+        recordingTimer: document.getElementById('recordingTimer'),
+        // PC Buttons
+        startDemoBtn: document.getElementById('startDemoBtn'),
+        testLocalCamBtn: document.getElementById('testLocalCamBtn'),
+        btnMirror: document.getElementById('btnMirror'),
+        btnRotate: document.getElementById('btnRotate'),
+        rotateLabel: document.getElementById('rotateLabel'),
+        btnGrid: document.getElementById('btnGrid'),
+        btnMutePc: document.getElementById('btnMutePc'),
+        mutePcIcon: document.getElementById('mutePcIcon'),
+        mutePcLabel: document.getElementById('mutePcLabel'),
+        btnSnapshot: document.getElementById('btnSnapshot'),
+        btnRecord: document.getElementById('btnRecord'),
+        recordBtnLabel: document.getElementById('recordBtnLabel'),
+        btnPip: document.getElementById('btnPip'),
+        btnFullscreen: document.getElementById('btnFullscreen'),
+        btnDisconnectPc: document.getElementById('btnDisconnectPc'),
+        zoomSlider: document.getElementById('zoomSlider'),
+        zoomValue: document.getElementById('zoomValue'),
+        remoteSwitchCamBtn: document.getElementById('remoteSwitchCamBtn'),
+        remoteTorchBtn: document.getElementById('remoteTorchBtn'),
+        remoteQualitySelect: document.getElementById('remoteQualitySelect'),
+        // QR & Pairing
+        qrContainer: document.getElementById('qrContainer'),
+        roomCodeDisplay: document.getElementById('roomCodeDisplay'),
+        regenerateCodeBtn: document.getElementById('regenerateCodeBtn'),
+        copyCodeBtn: document.getElementById('copyCodeBtn'),
+        copyLinkBtn: document.getElementById('copyLinkBtn'),
+        localUrlNotice: document.getElementById('localUrlNotice'),
+        customBaseUrlInput: document.getElementById('customBaseUrlInput'),
+        saveBaseUrlBtn: document.getElementById('saveBaseUrlBtn'),
+        // Phone View
+        phoneStatusDot: document.getElementById('phoneStatusDot'),
+        phoneStatusText: document.getElementById('phoneStatusText'),
+        localVideo: document.getElementById('localVideo'),
+        phoneCamPlaceholder: document.getElementById('phoneCamPlaceholder'),
+        dimOverlay: document.getElementById('dimOverlay'),
+        phoneRoomInput: document.getElementById('phoneRoomInput'),
+        scanQrBtn: document.getElementById('scanQrBtn'),
+        phoneFlipCamBtn: document.getElementById('phoneFlipCamBtn'),
+        phoneFacingLabel: document.getElementById('phoneFacingLabel'),
+        phoneMicBtn: document.getElementById('phoneMicBtn'),
+        phoneMicIcon: document.getElementById('phoneMicIcon'),
+        phoneMicLabel: document.getElementById('phoneMicLabel'),
+        phoneTorchBtn: document.getElementById('phoneTorchBtn'),
+        phoneTorchLabel: document.getElementById('phoneTorchLabel'),
+        phoneQualitySelect: document.getElementById('phoneQualitySelect'),
+        phoneConnectBtn: document.getElementById('phoneConnectBtn'),
+        phoneStopBtn: document.getElementById('phoneStopBtn'),
+        phoneDimBtn: document.getElementById('phoneDimBtn'),
+        // Guide Modal
+        openGuideBtn: document.getElementById('openGuideBtn'),
+        guideModal: document.getElementById('guideModal'),
+        closeGuideBtn: document.getElementById('closeGuideBtn'),
+        closeGuideFooterBtn: document.getElementById('closeGuideFooterBtn'),
+        toastContainer: document.getElementById('toastContainer')
+      };
+
+      // ---------- Utilities ----------
+      function showToast(message, type) {
+        const toast = document.createElement('div');
+        const colors = {
+          success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100',
+          error: 'bg-rose-950/95 border-rose-500/40 text-rose-100',
+          info: 'bg-slate-900/95 border-slate-700 text-slate-100'
+        };
+        toast.className = 'pointer-events-auto px-4 py-3 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ' + (colors[type] || colors.info);
+        toast.textContent = message;
+        el.toastContainer.appendChild(toast);
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(6px)';
+          setTimeout(() => toast.remove(), 300);
+        }, 3200);
+      }
+
+      function safeStorageGet(key) {
+        try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
+      }
+
+      function safeStorageSet(key, val) {
+        try { localStorage.setItem(key, val); } catch (e) {}
+      }
+
+      function copyText(text, successMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => {
+            showToast(successMsg, 'success');
+          }).catch(() => fallbackCopy(text, successMsg));
+        } else {
+          fallbackCopy(text, successMsg);
+        }
+      }
+
+      function fallbackCopy(text, successMsg) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast(successMsg, 'success');
+        } catch (e) {
+          showToast('Не удалось скопировать', 'error');
+        }
+      }
+
+      function generateRoomCode() {
+        return String(Math.floor(100000 + Math.random() * 900000));
+      }
+
+      function isPublicHttpsUrl() {
+        try {
+          const loc = window.location;
+          if (!loc || loc.protocol !== 'https:') return false;
+          const h = loc.hostname;
+          if (!h || h === 'localhost' || h === '127.0.0.1' || h.endsWith('.local')) return false;
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function getPairingUrl() {
+        const custom = (state.customBaseUrl || '').trim();
+        let base = '';
+        if (custom && /^https?:\/\//i.test(custom)) {
+          base = custom.split('?')[0].split('#')[0];
+        } else if (isPublicHttpsUrl()) {
+          base = window.location.origin + window.location.pathname;
+        }
+        if (base) {
+          return base + '?mode=phone&code=' + encodeURIComponent(state.roomCode);
+        }
+        return 'aircam://connect?code=' + state.roomCode;
+      }
+
+      function renderQrCode() {
+        const url = getPairingUrl();
+        el.roomCodeDisplay.textContent = state.roomCode.slice(0, 3) + ' ' + state.roomCode.slice(3);
+        el.qrContainer.innerHTML = '';
+
+        const hasPublic = isPublicHttpsUrl() || /^https:\/\//i.test((state.customBaseUrl || '').trim());
+        el.localUrlNotice.classList.toggle('hidden', hasPublic);
+
+        if (typeof QRCode !== 'undefined') {
+          try {
+            new QRCode(el.qrContainer, {
+              text: url,
+              width: 180,
+              height: 180,
+              colorDark: '#0f172a',
+              colorLight: '#ffffff',
+              correctLevel: QRCode.CorrectLevel.M
+            });
+          } catch (err) {
+            el.qrContainer.innerHTML = '<div class="text-xs text-slate-600 p-2">Код: ' + state.roomCode + '</div>';
+          }
+        } else {
+          el.qrContainer.innerHTML = '<div class="text-xs text-slate-600 p-2">QR библиотека не загружена.<br>Код: <b>' + state.roomCode + '</b></div>';
+        }
+      }
+
+      function setPcStatus(text, color) {
+        el.pcStatusText.textContent = text;
+        const colorMap = {
+          amber: 'bg-amber-400 pulse-dot',
+          green: 'bg-emerald-400',
+          cyan: 'bg-cyan-400',
+          red: 'bg-rose-500'
+        };
+        el.pcStatusDot.className = 'w-2 h-2 rounded-full ' + (colorMap[color] || colorMap.amber);
+      }
+
+      function setPhoneStatus(text, color) {
+        el.phoneStatusText.textContent = text;
+        const colorMap = {
+          gray: 'bg-slate-500',
+          amber: 'bg-amber-400 pulse-dot',
+          green: 'bg-emerald-400',
+          red: 'bg-rose-500'
+        };
+        el.phoneStatusDot.className = 'w-2 h-2 rounded-full ' + (colorMap[color] || colorMap.gray);
+      }
+
+      function setRemoteControlsEnabled(enabled) {
+        el.remoteSwitchCamBtn.disabled = !enabled;
+        el.remoteTorchBtn.disabled = !enabled;
+        el.remoteQualitySelect.disabled = !enabled;
+      }
+
+      // ---------- Mode Switching ----------
+      function switchMode(newMode) {
+        state.mode = newMode;
+        const isPc = newMode === 'pc';
+        el.pcView.classList.toggle('hidden', !isPc);
+        el.phoneView.classList.toggle('hidden', isPc);
+
+        el.tabPc.setAttribute('aria-selected', String(isPc));
+        el.tabPhone.setAttribute('aria-selected', String(!isPc));
+
+        if (isPc) {
+          el.tabPc.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all bg-emerald-500 text-slate-950 shadow-sm';
+          el.tabPhone.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all text-slate-300 hover:text-white';
+          stopPhoneStream();
+          if (!state.pcPeer) initPcPeer();
+        } else {
+          el.tabPhone.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all bg-emerald-500 text-slate-950 shadow-sm';
+          el.tabPc.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all text-slate-300 hover:text-white';
+          stopDemoStream();
+        }
+      }
+
+      // ---------- PC Video Transform ----------
+      function applyVideoTransform() {
+        const scaleX = state.mirrored ? -state.zoom : state.zoom;
+        const scaleY = state.zoom;
+        const transformStr = 'scale(' + scaleX + ', ' + scaleY + ') rotate(' + state.rotation + 'deg)';
+        el.remoteVideo.style.transform = transformStr;
+        el.demoCanvas.style.transform = transformStr;
+        el.zoomValue.textContent = state.zoom.toFixed(1) + '×';
+        el.rotateLabel.textContent = state.rotation + '°';
+
+        el.btnMirror.classList.toggle('border-emerald-500', state.mirrored);
+        el.btnMirror.classList.toggle('text-emerald-300', state.mirrored);
+        el.btnGrid.classList.toggle('border-emerald-500', state.gridVisible);
+        el.btnGrid.classList.toggle('text-emerald-300', state.gridVisible);
+        el.gridOverlay.classList.toggle('hidden', !state.gridVisible);
+      }
+
+      // ---------- PC PeerJS Receiver ----------
+      function destroyPcPeer() {
+        if (state.pcCall) {
+          try { state.pcCall.close(); } catch (e) {}
+          state.pcCall = null;
+        }
+        if (state.pcDataConn) {
+          try { state.pcDataConn.close(); } catch (e) {}
+          state.pcDataConn = null;
+        }
+        if (state.pcPeer) {
+          try { state.pcPeer.destroy(); } catch (e) {}
+          state.pcPeer = null;
+        }
+        setRemoteControlsEnabled(false);
+      }
+
+      function initPcPeer() {
+        destroyPcPeer();
+        if (!state.roomCode) state.roomCode = generateRoomCode();
+        renderQrCode();
+
+        if (typeof Peer === 'undefined') {
+          setPcStatus('Офлайн-режим (PeerJS недоступен)', 'red');
+          return;
+        }
+
+        setPcStatus('Ожидание телефона...', 'amber');
+        try {
+          const peer = new Peer(PEER_PREFIX + state.roomCode, {
+            debug: 0,
+            config: { iceServers: ICE_SERVERS }
+          });
+          state.pcPeer = peer;
+
+          peer.on('open', () => {
+            setPcStatus('Готов к подключению • Код ' + state.roomCode, 'amber');
+          });
+
+          peer.on('connection', (conn) => {
+            state.pcDataConn = conn;
+            conn.on('open', () => {
+              setRemoteControlsEnabled(true);
+              showToast('Канал управления телефоном подключён', 'success');
+            });
+            conn.on('data', (msg) => {
+              if (msg && msg.type === 'torch-status') {
+                showToast(msg.enabled ? 'Фонарик на телефоне включён' : 'Фонарик на телефоне выключен', 'info');
+              } else if (msg && msg.type === 'info') {
+                showToast(msg.text, 'info');
+              }
+            });
+            conn.on('close', () => {
+              setRemoteControlsEnabled(false);
+            });
+          });
+
+          peer.on('call', (call) => {
+            stopDemoStream();
+            state.pcCall = call;
+            call.answer(); // Receive-only on PC
+            call.on('stream', (remoteStream) => {
+              attachPcStream(remoteStream, 'Подключено • WebRTC P2P', 'green');
+              showToast('Камера телефона подключена!', 'success');
+            });
+            call.on('close', () => {
+              disconnectPcStream();
+              showToast('Телефон отключился', 'info');
+            });
+            call.on('error', () => {
+              disconnectPcStream();
+              showToast('Ошибка видеопотока', 'error');
+            });
+          });
+
+          peer.on('error', (err) => {
+            if (err && err.type === 'unavailable-id') {
+              state.roomCode = generateRoomCode();
+              initPcPeer();
+            } else {
+              setPcStatus('Ожидание сети (можно включить Демо)', 'amber');
+            }
+          });
+        } catch (e) {
+          setPcStatus('Сигналинг недоступен в предпросмотре', 'amber');
+        }
+      }
+
+      function attachPcStream(stream, statusLabel, dotColor) {
+        state.pcStream = stream;
+        el.remoteVideo.srcObject = stream;
+        el.remoteVideo.muted = state.pcMuted;
+        el.remoteVideo.classList.remove('hidden');
+        el.demoCanvas.classList.add('hidden');
+        el.waitingOverlay.classList.add('hidden');
+        el.btnDisconnectPc.classList.remove('hidden');
+        el.streamStatsBadge.classList.remove('hidden');
+        setPcStatus(statusLabel, dotColor);
+
+        if (state.statsIntervalId) clearInterval(state.statsIntervalId);
+        state.statsIntervalId = setInterval(() => {
+          const w = el.remoteVideo.videoWidth;
+          const h = el.remoteVideo.videoHeight;
+          if (w && h) {
+            el.statRes.textContent = w + '×' + h;
+          }
+          const track = stream.getVideoTracks()[0];
+          if (track && track.getSettings) {
+            const fps = Math.round(track.getSettings().frameRate || 30);
+            el.statFps.textContent = fps + ' FPS';
+          }
+        }, 1000);
+      }
+
+      function disconnectPcStream() {
+        stopRecording();
+        stopDemoStream();
+        if (state.statsIntervalId) {
+          clearInterval(state.statsIntervalId);
+          state.statsIntervalId = null;
+        }
+        if (state.pcCall) {
+          try { state.pcCall.close(); } catch (e) {}
+          state.pcCall = null;
+        }
+        if (state.pcStream) {
+          state.pcStream.getTracks().forEach((t) => t.stop());
+          state.pcStream = null;
+        }
+        el.remoteVideo.srcObject = null;
+        el.remoteVideo.classList.add('hidden');
+        el.waitingOverlay.classList.remove('hidden');
+        el.btnDisconnectPc.classList.add('hidden');
+        el.streamStatsBadge.classList.add('hidden');
+        setRemoteControlsEnabled(false);
+        setPcStatus('Готов к подключению • Код ' + state.roomCode, 'amber');
+      }
+
+      // ---------- Demo Stream (Canvas Animated Camera Feed) ----------
+      function startDemoStream() {
+        disconnectPcStream();
+        state.isDemoActive = true;
+        el.demoCanvas.classList.remove('hidden');
+        el.waitingOverlay.classList.add('hidden');
+        el.btnDisconnectPc.classList.remove('hidden');
+        el.streamStatsBadge.classList.remove('hidden');
+        el.statRes.textContent = '1280×720';
+        el.statFps.textContent = '60 FPS';
+        setPcStatus('Демо-режим (тест интерфейса)', 'cyan');
+        setRemoteControlsEnabled(true);
+
+        const ctx = el.demoCanvas.getContext('2d');
+        let start = performance.now();
+
+        function drawFrame(now) {
+          if (!state.isDemoActive) return;
+          const t = (now - start) / 1000;
+          const w = el.demoCanvas.width;
+          const h = el.demoCanvas.height;
+
+          // Rich dark studio gradient background
+          const grad = ctx.createLinearGradient(0, 0, w, h);
+          grad.addColorStop(0, '#0b132b');
+          grad.addColorStop(0.5, '#132a3e');
+          grad.addColorStop(1, '#091926');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, w, h);
+
+          // Animated ambient light orbs
+          for (let i = 0; i < 3; i++) {
+            const cx = w * (0.25 + 0.25 * i) + Math.sin(t * (0.7 + i * 0.25)) * 110;
+            const cy = h * 0.5 + Math.cos(t * (0.6 + i * 0.2)) * 90;
+            const r = 180 + i * 35;
+            const orb = ctx.createRadialGradient(cx, cy, 10, cx, cy, r);
+            const colors = ['rgba(16,185,129,0.32)', 'rgba(56,189,248,0.28)', 'rgba(139,92,246,0.24)'];
+            orb.addColorStop(0, colors[i]);
+            orb.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = orb;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Camera viewfinder frame
+          ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+          ctx.lineWidth = 2;
+          const pad = 60;
+          const corner = 38;
+          // Corners
+          ctx.beginPath();
+          ctx.moveTo(pad, pad + corner); ctx.lineTo(pad, pad); ctx.lineTo(pad + corner, pad);
+          ctx.moveTo(w - pad - corner, pad); ctx.lineTo(w - pad, pad); ctx.lineTo(w - pad, pad + corner);
+          ctx.moveTo(pad, h - pad - corner); ctx.lineTo(pad, h - pad); ctx.lineTo(pad + corner, h - pad);
+          ctx.moveTo(w - pad - corner, h - pad); ctx.lineTo(w - pad, h - pad); ctx.lineTo(w - pad, h - pad - corner);
+          ctx.stroke();
+
+          // Center focus reticle
+          const fx = w / 2 + Math.sin(t * 1.1) * 45;
+          const fy = h / 2 + Math.cos(t * 0.8) * 28;
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(fx - 55, fy - 55, 110, 110);
+
+          // Live timecode & label
+          const timeStr = new Date().toLocaleTimeString('ru-RU');
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.font = '600 32px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('AIRCAM QR • ДЕМО-ПОТОК КАМЕРЫ', w / 2, h / 2 - 90);
+
+          ctx.fillStyle = 'rgba(148,163,184,0.95)';
+          ctx.font = '500 20px monospace';
+          ctx.fillText('WEBRTC P2P • 4G/5G ↔ PC • ' + timeStr, w / 2, h / 2 + 105);
+
+          state.demoRafId = requestAnimationFrame(drawFrame);
+        }
+
+        state.demoRafId = requestAnimationFrame(drawFrame);
+        showToast('Демо-поток запущен. Проверьте зум, поворот, снимок и запись.', 'info');
+      }
+
+      function stopDemoStream() {
+        state.isDemoActive = false;
+        if (state.demoRafId) {
+          cancelAnimationFrame(state.demoRafId);
+          state.demoRafId = null;
+        }
+        el.demoCanvas.classList.add('hidden');
+      }
+
+      async function startLocalPcCamTest() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Доступ к камере не поддерживается в этом окне', 'error');
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+          disconnectPcStream();
+          attachPcStream(stream, 'Локальная веб-камера ПК', 'cyan');
+          showToast('Локальная камера подключена для теста', 'success');
+        } catch (err) {
+          showToast('Не удалось открыть веб-камеру ПК. Попробуйте демо-поток.', 'error');
+        }
+      }
+
+      // ---------- Snapshot & Recording ----------
+      function takeSnapshot() {
+        const hasVideo = !el.remoteVideo.classList.contains('hidden') && el.remoteVideo.videoWidth > 0;
+        const hasDemo = state.isDemoActive;
+        if (!hasVideo && !hasDemo) {
+          showToast('Нет активного видео для снимка', 'error');
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        const src = hasDemo ? el.demoCanvas : el.remoteVideo;
+        const w = hasDemo ? src.width : src.videoWidth;
+        const h = hasDemo ? src.height : src.videoHeight;
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (state.mirrored) {
+          ctx.translate(w, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(src, 0, 0, w, h);
+        const link = document.createElement('a');
+        link.download = 'aircam-snapshot-' + Date.now() + '.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        showToast('Снимок сохранён (PNG)', 'success');
+      }
+
+      function toggleRecording() {
+        if (state.mediaRecorder && state.mediaRecorder.state === 'recording') {
+          stopRecording();
+          return;
+        }
+        let streamToRecord = state.pcStream;
+        if (!streamToRecord && state.isDemoActive && el.demoCanvas.captureStream) {
+          streamToRecord = el.demoCanvas.captureStream(30);
+        }
+        if (!streamToRecord) {
+          showToast('Нет активного потока для записи', 'error');
+          return;
+        }
+        if (typeof MediaRecorder === 'undefined') {
+          showToast('Запись видео не поддерживается в этом браузере', 'error');
+          return;
+        }
+        try {
+          state.recordedChunks = [];
+          const recorder = new MediaRecorder(streamToRecord);
+          state.mediaRecorder = recorder;
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
+          };
+          recorder.onstop = () => {
+            if (state.recordedChunks.length > 0) {
+              const blob = new Blob(state.recordedChunks, { type: 'video/webm' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'aircam-record-' + Date.now() + '.webm';
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 3000);
+              showToast('Видеозапись сохранена (WebM)', 'success');
+            }
+          };
+          recorder.start();
+          state.recordingStartTime = Date.now();
+          el.recordingBadge.classList.remove('hidden');
+          el.recordBtnLabel.textContent = 'Стоп';
+          el.btnRecord.classList.add('bg-rose-600/30', 'border-rose-500/60', 'text-rose-200');
+
+          if (state.recordingTimerId) clearInterval(state.recordingTimerId);
+          state.recordingTimerId = setInterval(() => {
+            const sec = Math.floor((Date.now() - state.recordingStartTime) / 1000);
+            const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+            const ss = String(sec % 60).padStart(2, '0');
+            el.recordingTimer.textContent = 'REC ' + mm + ':' + ss;
+          }, 500);
+        } catch (err) {
+          showToast('Не удалось начать запись', 'error');
+        }
+      }
+
+      function stopRecording() {
+        if (state.recordingTimerId) {
+          clearInterval(state.recordingTimerId);
+          state.recordingTimerId = null;
+        }
+        if (state.mediaRecorder && state.mediaRecorder.state === 'recording') {
+          try { state.mediaRecorder.stop(); } catch (e) {}
+        }
+        state.mediaRecorder = null;
+        el.recordingBadge.classList.add('hidden');
+        el.recordBtnLabel.textContent = 'Запись';
+        el.btnRecord.classList.remove('bg-rose-600/30', 'border-rose-500/60', 'text-rose-200');
+      }
+
+      function sendRemoteCommand(cmd) {
+        if (state.isDemoActive) {
+          if (cmd.type === 'switch-camera') showToast('Демо: команда смены камеры отправлена', 'info');
+          if (cmd.type === 'toggle-torch') showToast('Демо: команда фонарика отправлена', 'info');
+          if (cmd.type === 'set-quality') showToast('Демо: качество изменено на ' + cmd.quality, 'info');
+          return;
+        }
+        if (state.pcDataConn && state.pcDataConn.open) {
+          state.pcDataConn.send(cmd);
+        } else {
+          showToast('Телефон ещё не подключён', 'error');
+        }
+      }
+
+      // ---------- Phone Camera Sender ----------
+      async function getPhoneMediaStream() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Браузер блокирует камеру (нужен HTTPS)');
+        }
+        const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS['720p'];
+        const constraints = {
+          video: {
+            facingMode: { ideal: state.facingMode },
+            width: preset.width,
+            height: preset.height,
+            frameRate: preset.frameRate
+          },
+          audio: state.micEnabled
+        };
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      }
+
+      async function startPhoneBroadcast() {
+        const code = (el.phoneRoomInput.value || '').replace(/\D/g, '').trim();
+        if (code.length !== 6) {
+          showToast('Введите 6‑значный код с экрана ПК', 'error');
+          el.phoneRoomInput.focus();
+          return;
+        }
+        if (typeof Peer === 'undefined') {
+          showToast('Библиотека WebRTC не загрузилась', 'error');
+          return;
+        }
+
+        setPhoneStatus('Запуск камеры...', 'amber');
+        try {
+          stopPhoneStream();
+          const stream = await getPhoneMediaStream();
+          state.localStream = stream;
+          el.localVideo.srcObject = stream;
+          el.localVideo.classList.remove('hidden');
+          el.phoneCamPlaceholder.classList.add('hidden');
+
+          setPhoneStatus('Подключение к ПК...', 'amber');
+          const peer = new Peer({
+            debug: 0,
+            config: { iceServers: ICE_SERVERS }
+          });
+          state.phonePeer = peer;
+
+          peer.on('open', () => {
+            const targetId = PEER_PREFIX + code;
+
+            // Open control DataChannel
+            const conn = peer.connect(targetId, { reliable: true });
+            state.phoneDataConn = conn;
+            conn.on('data', handleRemoteCommandOnPhone);
+
+            // Start Media Call
+            const call = peer.call(targetId, stream);
+            state.phoneCall = call;
+
+            setPhoneStatus('В эфире • Код ' + code, 'green');
+            el.phoneConnectBtn.classList.add('hidden');
+            el.phoneStopBtn.classList.remove('hidden');
+            el.phoneDimBtn.classList.remove('hidden');
+            showToast('Трансляция на ПК запущена!', 'success');
+
+            call.on('close', () => {
+              stopPhoneStream();
+              showToast('ПК завершил сеанс', 'info');
+            });
+            call.on('error', () => {
+              stopPhoneStream();
+              showToast('Ошибка соединения с ПК', 'error');
+            });
+          });
+
+          peer.on('error', (err) => {
+            setPhoneStatus('Ошибка подключения', 'red');
+            showToast('Не удалось найти ПК с кодом ' + code, 'error');
+          });
+        } catch (err) {
+          setPhoneStatus('Нет доступа к камере', 'red');
+          showToast(err.message || 'Разрешите доступ к камере в браузере', 'error');
+        }
+      }
+
+      function stopPhoneStream() {
+        if (state.qrScanIntervalId) {
+          clearInterval(state.qrScanIntervalId);
+          state.qrScanIntervalId = null;
+        }
+        if (state.phoneCall) {
+          try { state.phoneCall.close(); } catch (e) {}
+          state.phoneCall = null;
+        }
+        if (state.phoneDataConn) {
+          try { state.phoneDataConn.close(); } catch (e) {}
+          state.phoneDataConn = null;
+        }
+        if (state.phonePeer) {
+          try { state.phonePeer.destroy(); } catch (e) {}
+          state.phonePeer = null;
+        }
+        if (state.localStream) {
+          state.localStream.getTracks().forEach((t) => t.stop());
+          state.localStream = null;
+        }
+        state.torchEnabled = false;
+        el.localVideo.srcObject = null;
+        el.localVideo.classList.add('hidden');
+        el.phoneCamPlaceholder.classList.remove('hidden');
+        el.dimOverlay.classList.add('hidden');
+        el.phoneConnectBtn.classList.remove('hidden');
+        el.phoneStopBtn.classList.add('hidden');
+        el.phoneDimBtn.classList.add('hidden');
+        setPhoneStatus('Не подключено', 'gray');
+      }
+
+      async function replacePhoneVideoTrack() {
+        if (!state.localStream) return;
+        try {
+          const newStream = await getPhoneMediaStream();
+          const newVideoTrack = newStream.getVideoTracks()[0];
+          const oldVideoTrack = state.localStream.getVideoTracks()[0];
+
+          if (state.phoneCall && state.phoneCall.peerConnection) {
+            const sender = state.phoneCall.peerConnection.getSenders().find((s) => s.track && s.track.kind === 'video');
+            if (sender && newVideoTrack) {
+              await sender.replaceTrack(newVideoTrack);
+            }
+          }
+
+          if (oldVideoTrack) oldVideoTrack.stop();
+          state.localStream = newStream;
+          el.localVideo.srcObject = newStream;
+        } catch (err) {
+          showToast('Не удалось переключить параметры камеры', 'error');
+        }
+      }
+
+      async function togglePhoneTorch() {
+        if (!state.localStream) {
+          showToast('Сначала запустите камеру', 'info');
+          return;
+        }
+        const track = state.localStream.getVideoTracks()[0];
+        if (!track || !track.getCapabilities) {
+          showToast('Фонарик не поддерживается этим браузером', 'error');
+          return;
+        }
+        const caps = track.getCapabilities();
+        if (!caps.torch) {
+          showToast('Фонарик недоступен на этой камере', 'error');
+          return;
+        }
+        try {
+          state.torchEnabled = !state.torchEnabled;
+          await track.applyConstraints({ advanced: [{ torch: state.torchEnabled }] });
+          el.phoneTorchLabel.textContent = state.torchEnabled ? 'Фонарик вкл' : 'Фонарик';
+          if (state.phoneDataConn && state.phoneDataConn.open) {
+            state.phoneDataConn.send({ type: 'torch-status', enabled: state.torchEnabled });
+          }
+        } catch (e) {
+          showToast('Не удалось переключить фонарик', 'error');
+        }
+      }
+
+      async function handleRemoteCommandOnPhone(cmd) {
+        if (!cmd || !cmd.type) return;
+        if (cmd.type === 'switch-camera') {
+          state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+          el.phoneFacingLabel.textContent = state.facingMode === 'environment' ? 'Тыловая' : 'Фронтальная';
+          await replacePhoneVideoTrack();
+        } else if (cmd.type === 'toggle-torch') {
+          await togglePhoneTorch();
+        } else if (cmd.type === 'set-quality' && cmd.quality) {
+          state.quality = cmd.quality;
+          el.phoneQualitySelect.value = cmd.quality;
+          await replacePhoneVideoTrack();
+        }
+      }
+
+      async function scanQrFromPhoneCamera() {
+        if (!('BarcodeDetector' in window)) {
+          showToast('Отсканируйте QR обычной камерой телефона или введите 6 цифр вручную', 'info');
+          el.phoneRoomInput.focus();
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+          el.localVideo.srcObject = stream;
+          el.localVideo.classList.remove('hidden');
+          el.phoneCamPlaceholder.classList.add('hidden');
+          showToast('Наведите камеру на QR‑код на экране ПК', 'info');
+
+          const detector = new BarcodeDetector({ formats: ['qr_code'] });
+          if (state.qrScanIntervalId) clearInterval(state.qrScanIntervalId);
+          state.qrScanIntervalId = setInterval(async () => {
+            try {
+              const codes = await detector.detect(el.localVideo);
+              if (codes && codes.length > 0) {
+                const raw = codes[0].rawValue || '';
+                const match = raw.match(/code=(\d{6})/) || raw.match(/(\d{6})/);
+                if (match) {
+                  clearInterval(state.qrScanIntervalId);
+                  state.qrScanIntervalId = null;
+                  stream.getTracks().forEach((t) => t.stop());
+                  el.phoneRoomInput.value = match[1];
+                  showToast('QR распознан! Код: ' + match[1], 'success');
+                  startPhoneBroadcast();
+                }
+              }
+            } catch (e) {}
+          }, 350);
+        } catch (err) {
+          showToast('Не удалось открыть камеру для сканирования QR', 'error');
+        }
+      }
+
+      // ---------- Event Listeners ----------
+      el.tabPc.addEventListener('click', () => switchMode('pc'));
+      el.tabPhone.addEventListener('click', () => switchMode('phone'));
+
+      el.startDemoBtn.addEventListener('click', startDemoStream);
+      el.testLocalCamBtn.addEventListener('click', startLocalPcCamTest);
+      el.btnDisconnectPc.addEventListener('click', disconnectPcStream);
+
+      el.btnMirror.addEventListener('click', () => {
+        state.mirrored = !state.mirrored;
+        applyVideoTransform();
+      });
+      el.btnRotate.addEventListener('click', () => {
+        state.rotation = (state.rotation + 90) % 360;
+        applyVideoTransform();
+      });
+      el.btnGrid.addEventListener('click', () => {
+        state.gridVisible = !state.gridVisible;
+        applyVideoTransform();
+      });
+      el.btnMutePc.addEventListener('click', () => {
+        state.pcMuted = !state.pcMuted;
+        el.remoteVideo.muted = state.pcMuted;
+        el.mutePcLabel.textContent = state.pcMuted ? 'Без звука' : 'Звук вкл';
+        el.mutePcIcon.setAttribute('data-lucide', state.pcMuted ? 'volume-x' : 'volume-2');
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+      });
+      el.zoomSlider.addEventListener('input', (e) => {
+        state.zoom = parseFloat(e.target.value) || 1;
+        applyVideoTransform();
+      });
+
+      el.btnSnapshot.addEventListener('click', takeSnapshot);
+      el.btnRecord.addEventListener('click', toggleRecording);
+
+      el.btnPip.addEventListener('click', async () => {
+        if (el.remoteVideo.classList.contains('hidden')) {
+          showToast('Картинка в картинке работает с живым видеопотоком', 'info');
+          return;
+        }
+        try {
+          if (document.pictureInPictureElement) {
+            await document.exitPictureInPicture();
+          } else if (el.remoteVideo.requestPictureInPicture) {
+            await el.remoteVideo.requestPictureInPicture();
+          }
+        } catch (e) {
+          showToast('Режим PiP недоступен в этом браузере', 'error');
+        }
+      });
+
+      el.btnFullscreen.addEventListener('click', () => {
+        try {
+          if (!document.fullscreenElement) {
+            el.videoStageWrapper.requestFullscreen();
+          } else {
+            document.exitFullscreen();
+          }
+        } catch (e) {
+          showToast('Полноэкранный режим заблокирован', 'error');
+        }
+      });
+
+      el.remoteSwitchCamBtn.addEventListener('click', () => sendRemoteCommand({ type: 'switch-camera' }));
+      el.remoteTorchBtn.addEventListener('click', () => sendRemoteCommand({ type: 'toggle-torch' }));
+      el.remoteQualitySelect.addEventListener('change', (e) => sendRemoteCommand({ type: 'set-quality', quality: e.target.value }));
+
+      el.regenerateCodeBtn.addEventListener('click', () => {
+        disconnectPcStream();
+        state.roomCode = generateRoomCode();
+        initPcPeer();
+        showToast('Создан новый код комнаты: ' + state.roomCode, 'info');
+      });
+
+      el.copyCodeBtn.addEventListener('click', () => {
+        copyText(state.roomCode, 'Код ' + state.roomCode + ' скопирован');
+      });
+
+      el.copyLinkBtn.addEventListener('click', () => {
+        copyText(getPairingUrl(), 'Ссылка для телефона скопирована');
+      });
+
+      el.saveBaseUrlBtn.addEventListener('click', () => {
+        const val = el.customBaseUrlInput.value.trim();
+        if (val && !/^https?:\/\//i.test(val)) {
+          showToast('Ссылка должна начинаться с https://', 'error');
+          return;
+        }
+        state.customBaseUrl = val;
+        safeStorageSet('aircam_base_url', val);
+        renderQrCode();
+        showToast('QR‑код обновлён', 'success');
+      });
+
+      // Phone controls
+      el.phoneConnectBtn.addEventListener('click', startPhoneBroadcast);
+      el.phoneStopBtn.addEventListener('click', stopPhoneStream);
+      el.scanQrBtn.addEventListener('click', scanQrFromPhoneCamera);
+
+      el.phoneFlipCamBtn.addEventListener('click', async () => {
+        state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+        el.phoneFacingLabel.textContent = state.facingMode === 'environment' ? 'Тыловая' : 'Фронтальная';
+        if (state.localStream) await replacePhoneVideoTrack();
+      });
+
+      el.phoneMicBtn.addEventListener('click', async () => {
+        state.micEnabled = !state.micEnabled;
+        el.phoneMicLabel.textContent = state.micEnabled ? 'Микр. вкл' : 'Микр. выкл';
+        el.phoneMicIcon.setAttribute('data-lucide', state.micEnabled ? 'mic' : 'mic-off');
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+        if (state.localStream) {
+          showToast('Переподключите камеру для применения настроек звука', 'info');
+        }
+      });
+
+      el.phoneTorchBtn.addEventListener('click', togglePhoneTorch);
+
+      el.phoneQualitySelect.addEventListener('change', async (e) => {
+        state.quality = e.target.value;
+        if (state.localStream) await replacePhoneVideoTrack();
+      });
+
+      el.phoneDimBtn.addEventListener('click', () => el.dimOverlay.classList.remove('hidden'));
+      el.dimOverlay.addEventListener('click', () => el.dimOverlay.classList.add('hidden'));
+
+      // Guide Modal
+      function toggleGuide(show) {
+        el.guideModal.classList.toggle('hidden', !show);
+      }
+      el.openGuideBtn.addEventListener('click', () => toggleGuide(true));
+      el.closeGuideBtn.addEventListener('click', () => toggleGuide(false));
+      el.closeGuideFooterBtn.addEventListener('click', () => toggleGuide(false));
+      el.guideModal.addEventListener('click', (e) => {
+        if (e.target === el.guideModal) toggleGuide(false);
+      });
+
+      // ---------- Init ----------
+      function init() {
+        if (typeof lucide !== 'undefined') {
+          lucide.createIcons();
+        }
+        state.customBaseUrl = safeStorageGet('aircam_base_url');
+        el.customBaseUrlInput.value = state.customBaseUrl;
+
+        const params = new URLSearchParams(window.location.search);
+        const urlMode = params.get('mode');
+        const urlCode = (params.get('code') || '').replace(/\D/g, '').slice(0, 6);
+
+        if (urlMode === 'phone') {
+          if (urlCode) el.phoneRoomInput.value = urlCode;
+          switchMode('phone');
+        } else {
+          state.roomCode = generateRoomCode();
+          switchMode('pc');
+        }
+        applyVideoTransform();
+      }
+
+      window.addEventListener('beforeunload', () => {
+        destroyPcPeer();
+        stopPhoneStream();
+      });
+
+      init();
+    })();
+  </script>
+</body>
+</html>
